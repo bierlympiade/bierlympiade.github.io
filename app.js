@@ -4,6 +4,18 @@ const $ = s => document.querySelector(s);
 const app = $('#app'), sheet = $('#sheet'), beer = $('#beer'), toastEl = $('#toast'), root = document.documentElement;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = new Intl.NumberFormat('de-DE');
+const fmtNum = (v, unit = '') => {
+  if (v == null) return '';
+  const n = +v, year = !unit && Number.isInteger(n) && n >= 1000 && n <= 2100;
+  return n.toLocaleString('de-DE', { maximumFractionDigits: 4, useGrouping: !year }) + (unit ? (unit === '%' ? ' %' : ' ' + unit) : '');
+};
+// "1.500" sind eintausendfünfhundert, "2,5" sind zweieinhalb.
+const parseNum = t => {
+  t = String(t || '').replace(/[\s'’]/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  return /^-?\d+(\.\d*)?$|^-?\.\d+$/.test(t) && Math.abs(+t) < 1e15 ? +t : null;
+};
 const sec = ms => (ms / 1000).toFixed(1).replace('.', ',') + ' s';
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem('bq_' + k)); } catch { return null; } },
@@ -97,15 +109,16 @@ function connect() {
 }
 const ping = () => { try { chan && chan.send({ type: 'broadcast', event: 'x', payload: {} }); } catch { } };
 const act = (fn, args) => rpc(fn, args).then(r => { ping(); sync(); return r; });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); sync(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { wake(); sync(); if (!sess) loadTour(); } });
 addEventListener('online', sync);
 
-function enter(r) { sess = { code: r.code, token: r.token || null }; store.set('session', sess); full = null; history.replaceState(null, '', location.pathname); connect(); wake(); }
-function leave() { sess = null; S = null; sig = ''; store.set('session', null); if (chan) { sb.removeChannel(chan); chan = null; } clearTimeout(pollT); render(); }
+function enter(r) { clearTimeout(tourT); sess = { code: r.code, token: r.token || null }; store.set('session', sess); full = null; history.replaceState(null, '', location.pathname); connect(); wake(); }
+function leave() { sess = null; S = null; sig = ''; store.set('session', null); if (chan) { sb.removeChannel(chan); chan = null; } clearTimeout(pollT); tourOn = false; render(); }
 
 /* ---------- Ansichten ---------- */
 const team = n => S.teams.find(t => t.slot === n);
-const stage = () => !sess ? 'home' : !S ? 'load' : S.phase === 'question' ? (now() < S.q_start ? 'lead' : 'ask') : S.phase;
+const inQuiz = () => location.hash === '#quiz' || new URLSearchParams(location.search).has('c');
+const stage = () => !sess ? (inQuiz() ? 'quiz' : 'home') : !S ? 'load' : S.phase === 'question' ? (now() < S.q_start ? 'lead' : 'ask') : S.phase;
 
 function onPhase(d) {
   const me = d.teams.find(t => t.slot === d.me);
@@ -113,30 +126,83 @@ function onPhase(d) {
   if (d.phase === 'final') setTimeout(tune.win, 600);
 }
 function render(force) {
-  const st = stage(), pick = localPick ?? (S && team(S.me)?.choice) ?? null;
-  const s = JSON.stringify([st, full, S && [S.idx, S.qid, S.total, S.paused, S.me, pick, S.pool && st === 'lobby' ? S.pool : 0, S.teams.map(t => [t.name, t.online, t.ready, t.answered, t.score, t.points])]]);
+  const st = stage(), mine = S && team(S.me), pick = localPick ?? (S && (S.kind === 'num' ? mine?.guess : mine?.choice)) ?? null;
+  const s = JSON.stringify([st, full, !sess && [tour, admin], S && [S.idx, S.qid, S.total, S.paused, S.me, pick, S.pool && st === 'lobby' ? S.pool : 0, S.teams.map(t => [t.name, t.online, t.ready, t.answered, t.score, t.points])]]);
   if (s === sig && !force) return;
   if (st === 'lobby' && renaming && !force) return;
   const same = sig && JSON.parse(sig)[0] === st;
   sig = s;
+  // Wer gerade eine Schätzung tippt, darf die Tastatur nicht verlieren: nur Kopfzeile und Status auffrischen.
+  if (st === 'ask' && same && pick == null && $('#guess')?.dataset.q === String(S.qid)) {
+    const tmp = document.createElement('div'); tmp.innerHTML = play(pick);
+    $('.bar').replaceWith(tmp.querySelector('.bar')); $('.status').replaceWith(tmp.querySelector('.status')); return;
+  }
   document.body.className = st;
+  document.body.classList.toggle('num', !!S && S.kind === 'num' && ['ask', 'reveal', 'lead'].includes(st));
   beer.classList.toggle('ease', st !== 'ask');
-  if (st !== 'ask') root.style.setProperty('--level', { home: 1, load: .9, lobby: .9, lead: .97, reveal: .97, final: .16 }[st]);
+  if (st !== 'ask') root.style.setProperty('--level', { home: 1, quiz: 1, load: .9, lobby: .9, lead: .97, reveal: .97, final: .16 }[st]);
   if (st === 'final' && same) return;
-  app.innerHTML = { home, load: () => `<div class="stage"><p class="q">Zapfe Match ${esc(sess?.code)} …</p><button class="link" data-act="leave">Zur Startseite</button></div>`, lobby, lead: play, ask: play, reveal: play, final }[st](pick);
+  const y = st === 'home' && same ? scrollY : 0;
+  app.innerHTML = { home, quiz, load: () => `<div class="stage"><p class="q">Zapfe Match ${esc(sess?.code)} …</p><button class="link" data-act="leave">Zur Startseite</button></div>`, lobby, lead: play, ask: play, reveal: play, final }[st](pick);
   if (st === 'final') countUp();
+  if (!same || y) scrollTo(0, y);
+  if (st === 'ask' && matchMedia('(pointer: fine)').matches) $('#guess')?.focus();
+  if (st === 'home' || st === 'quiz') watchTour();
 }
 
+/* ---------- Turnier: Teams, Tabelle, Spielplan ---------- */
+let tour = store.get('tour'), admin = !!store.get('admin') && !!store.get('pin'), tourT = 0, tourChan = null;
+async function loadTour() {
+  clearTimeout(tourT);
+  try { const d = await rpc('table'); if (JSON.stringify(d) !== JSON.stringify(tour)) { tour = d; store.set('tour', d); if (!sess) render(); } } catch { }
+  if (!sess) tourT = setTimeout(loadTour, document.hidden ? 60000 : 8000);
+}
+let tourOn = false;
+function watchTour() {
+  if (!tourChan) tourChan = sb.channel('bq-turnier', { config: { broadcast: { self: false } } }).on('broadcast', { event: 'x' }, () => loadTour()).subscribe();
+  if (!tourOn) { tourOn = true; loadTour(); }
+}
+const tourPing = () => { try { tourChan.send({ type: 'broadcast', event: 'x', payload: {} }); } catch { } };
+function standings() {
+  const T = tour.teams.map(t => {
+    const g = tour.games.filter(x => x.a === t.id || x.b === t.id).sort((a, b) => a.round - b.round);
+    const wins = g.filter(x => x.winner === t.id).length;
+    return { ...t, form: g.map(x => !x.winner ? '' : x.winner === t.id ? 'S' : 'N'), wins, pts: wins * 2 + t.extra };
+  }).sort((a, b) => b.pts - a.pts || b.wins - a.wins || a.id.localeCompare(b.id));
+  T.forEach((t, i) => { t.place = i && T[i - 1].pts === t.pts ? T[i - 1].place : i + 1; });
+  return T;
+}
 function home() {
+  const head = `<div class="foamhead"><h1>Bierlympiade</h1><p>Teams, Spielplan und Tabelle</p></div><div class="foamedge"></div>`;
+  const play = `<div class="cta"><button class="btn main" data-act="quiz">Quiz spielen</button></div>`;
+  const foot = `<div class="foot"><button class="link" data-act="admin">${admin ? 'Spielleitung beenden' : 'Spielleitung'}</button><button class="link" data-act="manage">Fragen verwalten</button></div>`;
+  if (!tour) return head + play + `<p class="hint">Lade den Spielplan …</p>` + foot;
+  if (!tour.teams.length) return head + play + foot;
+  const T = standings(), name = Object.fromEntries(tour.teams.map(t => [t.id, t.name])), played = tour.games.some(g => g.winner);
+  const next = tour.games.find(g => !g.winner)?.round;
+  const row = t => `<li><span class="place">${played || t.pts ? t.place + '.' : '–'}</span><div class="who"><b lang="de">${esc(t.name)}</b><small>${esc(t.members)}</small>
+      <span class="form" aria-label="${t.wins} Siege">${t.form.map((f, i) => `<i class="${f === 'S' ? 's' : f === 'N' ? 'n' : ''}" title="Runde ${i + 1}">${f || i + 1}</i>`).join('')}</span></div>
+      <span class="total"><b>${t.pts}</b>${t.extra ? `<small>davon ${t.extra} Trichtern</small>` : ''}</span>${admin ? `<span class="step">Trichtern <button data-act="extra" data-id="${t.id}" data-v="${t.extra - 1}" ${t.extra <= 0 ? 'disabled' : ''} aria-label="Ein Trichterpunkt weniger">−</button><b>${t.extra}</b><button data-act="extra" data-id="${t.id}" data-v="${t.extra + 1}" ${t.extra >= 3 ? 'disabled' : ''} aria-label="Ein Trichterpunkt mehr">+</button> <button class="link" data-act="team" data-id="${t.id}">Ändern</button></span>` : ''}</li>`;
+  const side = (g, k) => { const id = g[k], c = !g.winner ? '' : g.winner === id ? 'won' : 'lost', inner = `<span lang="de">${esc(name[id])}</span>${c === 'won' ? '<em>Sieg</em>' : ''}`;
+    return admin ? `<button class="side ${c}" data-act="result" data-g="${g.id}" data-t="${id}" aria-pressed="${c === 'won'}">${inner}</button>` : `<div class="side ${c}">${inner}</div>`; };
+  const rounds = [...new Set(tour.games.map(g => g.round))].map(r => { const G = tour.games.filter(g => g.round === r);
+    return `<section class="round"><h3>${r}. Runde <span>${esc(G[0].at)} Uhr</span>${r === next ? '<mark>Als Nächstes</mark>' : ''}</h3>${G.map(g => `<div class="duel"><p>${esc(g.station)}</p>${side(g, 'a')}<span class="vs">gegen</span>${side(g, 'b')}</div>`).join('')}</section>`; }).join('');
+  return `${head}${play}${admin ? '<p class="adminbar">Spielleitung ist an. Tippt im Spielplan auf das Siegerteam, noch einmal tippen löscht den Eintrag.</p>' : ''}
+    <div class="tour ${admin ? 'isadmin' : ''}"><section class="panel"><h2>Teams und Tabelle</h2><ol class="table">${T.map(row).join('')}</ol><p class="rule">Sieg 2 Punkte, Niederlage 0, Trichtern bis zu 3 Extrapunkte. Bei Gleichstand teilen sich Teams den Platz.</p></section>
+    <section class="panel"><h2>Spielplan</h2>${rounds}</section></div>${foot}`;
+}
+
+function quiz() {
   const c = new URLSearchParams(location.search).get('c') || '';
-  return `<div class="foamhead"><h1>Bierlympiade</h1><p>20 Fragen, 20 Sekunden, zwei Teams</p></div><div class="foamedge"></div>
+  return `<div class="foamhead small"><h1>Quiz</h1><p>20 Fragen, 20 Sekunden, zwei Teams</p></div><div class="foamedge"></div>
   <form class="start" data-form="${c ? 'join' : 'create'}">
-    <label class="field">Teamname<input name="name" maxlength="24" autocomplete="off" placeholder="z. B. Hopfen und Malz" value="${esc(store.get('name') || '')}"></label>
+    ${tour?.teams.length ? `<div class="pickteam"><b>Wer seid ihr?</b><div>${tour.teams.map(t => `<button type="button" class="${store.get('name') === t.name ? 'on' : ''}" data-act="pickteam">${esc(t.name)}</button>`).join('')}</div></div>` : ''}
+    <label class="field">Teamname<input name="name" maxlength="32" autocomplete="off" placeholder="z. B. Hopfen und Malz" value="${esc(store.get('name') || '')}"></label>
     ${c ? '' : '<button class="btn" data-act="create" type="submit">Neues Match eröffnen</button>'}
     <div class="or"><label class="field code">Spielcode<input name="code" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="1234" value="${esc(c)}"></label>
     <button class="btn ${c ? '' : 'light'}" type="button" data-act="join">Beitreten</button></div>
     ${full ? `<div class="takeover"><b>Match ${esc(full.code)} ist voll.</b>${full.teams.map(t => t.online ? `<span>${esc(t.name)} ist verbunden.</span>` : `<button type="button" class="btn small" data-act="takeover" data-slot="${t.slot}">${esc(t.name)} auf diesem Gerät weiterspielen</button>`).join('')}</div>` : ''}
-    <div class="foot"><button type="button" class="link" data-act="watch">Nur zuschauen</button><button type="button" class="link" data-act="manage">Fragen verwalten</button></div>
+    <div class="foot"><button type="button" class="link" data-act="watch">Nur zuschauen</button><button type="button" class="link" data-act="home">Zum Spielplan</button></div>
   </form>`;
 }
 
@@ -158,7 +224,8 @@ function play(pick) {
   const st = stage(), rev = st === 'reveal', me = S.me && team(S.me), opp = S.me && team(3 - S.me);
   const chip = n => { const t = team(n); return `<div class="chip t${n} ${n === 2 ? 'right' : ''} ${t.online ? '' : 'off'} ${st === 'ask' && t.answered ? 'done' : ''}"><b>${esc(t.name)}</b><span>${nf.format(t.score)}</span></div>`; };
   const bar = `<div class="bar">${chip(1)}<div class="mid">${S.idx + 1} von ${S.total}</div>${chip(2)}</div>`;
-  if (st === 'lead') return `${bar}<div class="stage"><p class="cat">${esc(S.category)}</p><h2 class="q" style="font-family:inherit" lang="de">${esc(S.question)}</h2>${cap('', '', 'lead')}</div><div class="status">Gleich kommen die Antworten</div>`;
+  if (st === 'lead') return `${bar}<div class="stage"><p class="cat">${esc(S.category)}</p><h2 class="q" style="font-family:inherit" lang="de">${esc(S.question)}</h2>${cap('', '', 'lead')}</div><div class="status">${S.kind === 'num' ? 'Gleich tippt ihr eine Zahl ein. Wer näher dran ist, bekommt die Punkte.' : 'Gleich kommen die Antworten'}</div>`;
+  if (S.kind === 'num') return playNum(pick, bar, st, me, opp);
   const tiles = `<div class="tiles">${S.answers.map((a, i) => {
     const cls = rev ? (i === S.correct ? 'right' : 'dim') : pick == null ? '' : pick === i ? 'mine' : 'dim';
     const marks = rev ? S.teams.filter(t => t.choice === i).map(t => `<span class="mark t${t.slot}">${esc(t.name)}</span>`).join('') : '';
@@ -168,10 +235,23 @@ function play(pick) {
     const msg = !S.me ? 'Ihr schaut zu' : pick != null ? (opp.answered ? 'Beide haben geantwortet' : `Eingeloggt. ${esc(opp.name)} grübelt noch.`) : opp.answered ? `${esc(opp.name)} hat schon geantwortet!` : '';
     return `${bar}<div class="stage">${cap('20', '', 'clock')}<h2 class="q" style="font-family:inherit" lang="de">${esc(S.question)}</h2></div>${tiles}<div class="status">${msg}</div>`;
   }
-  const gain = t => `<div class="t${t.slot}"><b>${t.points ? '+' + nf.format(t.points) : '0'}</b><span>${!t.answered ? 'Keine Antwort' : (t.ok ? 'Richtig' : 'Falsch') + ' nach ' + sec(t.ms)}</span></div>`;
+  const gain = gainOf;
+  return `${bar}<div class="stage"><h2 class="q" style="font-family:inherit;font-size:clamp(22px,5vw,38px)" lang="de">${esc(S.question)}</h2><div class="gain">${S.teams.map(gain).join('')}</div></div>${tiles}${nextBar(me, opp)}`;
+}
+function gainOf(t) {
+  if (S.kind === 'num') return `<div class="t${t.slot}"><b>${t.points ? '+' + nf.format(t.points) : '0'}</b><span>${t.answered ? `${esc(t.name)}: ${esc(fmtNum(t.guess, S.unit))}<br>${+t.guess === +S.num ? 'Volltreffer!' : esc(fmtNum(+Math.abs(t.guess - S.num).toPrecision(8), S.unit)) + ' daneben'}` : `${esc(t.name)}: keine Schätzung`}</span></div>`;
+  return `<div class="t${t.slot}"><b>${t.points ? '+' + nf.format(t.points) : '0'}</b><span>${!t.answered ? 'Keine Antwort' : (t.ok ? 'Richtig' : 'Falsch') + ' nach ' + sec(t.ms)}</span></div>`;
+}
+function playNum(pick, bar, st, me, opp) {
+  if (st === 'reveal') return `${bar}<div class="stage"><h2 class="q" style="font-family:inherit;font-size:clamp(22px,5vw,38px)" lang="de">${esc(S.question)}</h2><div class="solution"><b>${esc(fmtNum(S.num, S.unit))}</b>${S.info ? `<span lang="de">${esc(S.info)}</span>` : ''}</div><div class="gain">${S.teams.map(gainOf).join('')}</div></div>${nextBar(me, opp)}`;
+  const box = !S.me ? '' : pick != null ? `<div class="sent">Eure Schätzung<b>${esc(fmtNum(pick, S.unit))}</b></div>`
+    : `<form class="guess" data-form="guess"><label class="gwrap"><span class="gone">Eure Schätzung</span><input id="guess" data-q="${S.qid}" inputmode="decimal" autocomplete="off" enterkeyhint="send" maxlength="18" placeholder="Zahl eingeben"><span class="unit">${esc(S.unit)}</span></label><p id="echo" aria-live="polite"></p><button class="btn main">Abschicken</button></form>`;
+  const msg = !S.me ? 'Ihr schaut zu' : pick != null ? (opp.answered ? 'Beide haben geschätzt' : `Abgeschickt. ${esc(opp.name)} grübelt noch.`) : opp.answered ? `${esc(opp.name)} hat schon geschätzt!` : '';
+  return `${bar}<div class="stage">${cap('20', '', 'clock')}<h2 class="q" style="font-family:inherit" lang="de">${esc(S.question)}</h2>${box}</div><div class="status">${msg}</div>`;
+}
+function nextBar(me, opp) {
   const last = S.idx + 1 >= S.total;
-  return `${bar}<div class="stage"><h2 class="q" style="font-family:inherit;font-size:clamp(22px,5vw,38px)" lang="de">${esc(S.question)}</h2><div class="gain">${S.teams.map(gain).join('')}</div></div>${tiles}
-    <div class="next">${S.paused ? `<span class="paused">Pause</span>${S.me || pin ? '<button class="btn main" data-act="resume">Weiterspielen</button>' : ''}`
+  return `<div class="next">${S.paused ? `<span class="paused">Pause</span>${S.me || pin ? '<button class="btn main" data-act="resume">Weiterspielen</button>' : ''}`
       : `${S.me ? `<button class="btn main" data-act="ready" ${me.ready ? 'disabled' : ''}>${me.ready ? 'Warte auf ' + esc(opp.name) : last ? 'Zum Endstand' : 'Nächste Frage'} <span id="auto"></span></button><button class="btn light small" data-act="pause">Pause</button>` : '<b>Weiter in <span id="auto"></span></b>'}`}
       <button class="btn light small" data-act="manage">Fragen</button><button class="btn light small" data-act="strike">Frage streichen</button></div>`;
 }
@@ -193,14 +273,14 @@ function final() {
   };
   const row = (label, x, y, w) => `<tr><td class="${w === 1 ? 'win1' : ''}">${x}</td><th scope="row">${label}</th><td class="${w === 2 ? 'win2' : ''}">${y}</td></tr>`;
   const hi = (x, y) => x === y ? 0 : x > y ? 1 : 2, lo = (x, y) => x == null || y == null || x === y ? 0 : x < y ? 1 : 2;
-  const res = (r, t) => `<span class="r${t.slot}">${esc(t.name)}: ${r ? `${r.ok ? 'richtig' : esc(r.text)}, ${sec(r.ms)}, ${nf.format(r.points)} P.` : 'keine Antwort'}</span>`;
+  const res = (r, t) => `<span class="r${t.slot}">${esc(t.name)}: ${r ? `${r.guess != null ? esc(fmtNum(r.guess)) + (r.ok ? ' (näher dran)' : '') : r.ok ? 'richtig' : esc(r.text)}, ${sec(r.ms)}, ${nf.format(r.points)} P.` : 'keine Antwort'}</span>`;
   const diff = Math.abs(a.score - b.score);
   return `<div class="final"><h1>${diff ? esc((a.score > b.score ? a : b).name) + ' gewinnt!' : 'Unentschieden!'}</h1>
     <p style="font-size:21px;font-weight:700">${diff ? nf.format(diff) + ' Punkte Vorsprung' : 'Gleich viele Punkte. Das schreit nach Revanche.'}</p>
     <div class="mugs">${mug(a, '#CF1450')}${mug(b, '#2F7D12')}</div>
     <table class="compare"><caption class="gone">Vergleich der Teams</caption><tbody>${row('Punkte', nf.format(a.score), nf.format(b.score), hi(a.score, b.score))}${row('Richtig', `${A.ok} von ${S.total}`, `${B.ok} von ${S.total}`, hi(A.ok, B.ok))}${row('Zeit im Schnitt', A.avg == null ? '–' : sec(A.avg), B.avg == null ? '–' : sec(B.avg), lo(A.avg, B.avg))}${row('Schnellste richtige', A.best == null ? '–' : sec(A.best), B.best == null ? '–' : sec(B.best), lo(A.best, B.best))}</tbody></table>
     ${S.me ? '<div class="actions"><button class="btn main" data-act="rematch">Nächstes Match</button></div>' : ''}
-    <details class="rounds"><summary>Alle Fragen im Vergleich</summary><ol>${R.map((r, i) => `<li><p lang="de">${i + 1}. ${esc(r.question)}</p><div>${esc(r.answer)}</div><div class="res">${res(r.a, a)}${res(r.b, b)}</div></li>`).join('')}</ol></details>
+    <details class="rounds"><summary>Alle Fragen im Vergleich</summary><ol>${R.map((r, i) => `<li><p lang="de">${i + 1}. ${esc(r.question)}</p><div>${esc(r.kind === 'num' ? fmtNum(r.num, r.unit) : r.answer)}</div><div class="res">${res(r.a, a)}${res(r.b, b)}</div></li>`).join('')}</ol></details>
     <div class="foot"><button class="link" data-act="manage">Fragen verwalten</button><button class="link" data-act="leave">Zur Startseite</button></div></div>`;
 }
 function countUp() {
@@ -225,14 +305,15 @@ function frame() {
       const v = Math.ceil((S.q_start - n) / 1000), el = $('#lead');
       if (el && el.textContent !== String(v)) { el.textContent = v; if (v <= 3) beep(440, .1); }
     } else {
-      if (document.body.className !== 'ask') { render(); beep(880, .25); }
+      if (!document.body.classList.contains('ask')) { render(); beep(880, .25); }
       root.style.setProperty('--level', Math.max(0, Math.min(1, left / 20000)));
       const v = Math.max(0, Math.ceil(left / 1000)), el = $('#clock');
       if (el && el.textContent !== String(v)) {
         el.textContent = v; el.parentNode.classList.toggle('late', v <= 5 && v > 0);
         const key = S.qid + ':' + v; if (v <= 5 && v > 0 && key !== lastTick) { lastTick = key; beep(660, .07); }
       }
-      if (left <= 0) document.querySelectorAll('.tile:not(:disabled)').forEach(b => b.disabled = true);
+      if (left <= 300 && localPick == null) { const g = $('#guess'); if (g && parseNum(g.value) != null) sendGuess(parseNum(g.value)); }
+      if (left <= 0) document.querySelectorAll('.tile:not(:disabled), .guess button:not(:disabled), #guess:not(:disabled)').forEach(b => b.disabled = true);
     }
   } else if (S.phase === 'reveal' && !S.paused) {
     const el = $('#auto'), v = Math.max(0, Math.ceil((S.reveal_end - now()) / 1000)) + ' s';
@@ -242,6 +323,14 @@ function frame() {
 requestAnimationFrame(frame);
 
 /* ---------- Aktionen ---------- */
+function send(pick, args) {
+  const ms = Math.round(now() - S.q_start), idx = S.idx, code = S.code; localPick = pick; beep(520, .08); render();
+  const go = n => rpc('answer', { p_code: code, p_token: sess.token, p_idx: idx, p_ms: ms, ...args }).then(() => { ping(); sync(); }).catch(e => n ? setTimeout(go, 400, n - 1) : toast(e.message));
+  go(4);
+}
+function sendGuess(v) { if (localPick == null && S && stage() === 'ask') send(v, { p_guess: v }); }
+app.addEventListener('input', e => { if (e.target.id === 'guess') { const v = parseNum(e.target.value); $('#echo').textContent = !e.target.value.trim() ? '' : v == null ? 'Bitte nur eine Zahl' : '= ' + fmtNum(v, S.unit); } });
+addEventListener('popstate', () => { if (!sess) render(); }); addEventListener('hashchange', () => { if (!sess) render(); });
 const val = n => app.querySelector(`[name=${n}]`)?.value.trim() || '';
 const needCode = () => { const c = val('code'); if (!/^\d{4}$/.test(c)) { toast('Der Spielcode hat vier Ziffern.'); app.querySelector('[name=code]').focus(); return null; } return c; };
 const A = {
@@ -257,15 +346,28 @@ const A = {
   sound: () => { sound = !sound; store.set('sound', sound); render(true); },
   rename: () => {
     renaming = true; const box = app.querySelector('.t' + S.me);
-    box.innerHTML = `<form data-form="rename" style="display:grid;gap:8px;color:var(--malz)"><label class="gone" for="nn">Neuer Teamname</label><input id="nn" name="nn" maxlength="24" value="${esc(team(S.me).name)}" style="width:100%;min-height:48px;border:0;border-radius:10px;padding:8px 12px;font-weight:800;font-size:20px"><button class="btn small">Speichern</button></form>`;
+    box.innerHTML = `<form data-form="rename" style="display:grid;gap:8px;color:var(--malz)"><label class="gone" for="nn">Neuer Teamname</label><input id="nn" name="nn" maxlength="32" value="${esc(team(S.me).name)}" style="width:100%;min-height:48px;border:0;border-radius:10px;padding:8px 12px;font-weight:800;font-size:20px"><button class="btn small">Speichern</button></form>`;
     const i = box.querySelector('input'); i.focus(); i.select();
   },
   start: el => attempt(() => act('start', { p_code: S.code, p_token: sess.token }), el),
   answer: el => {
     if (localPick != null || !S || stage() !== 'ask') return;
-    const i = +el.dataset.i, ms = Math.round(now() - S.q_start), idx = S.idx; localPick = i; beep(520, .08); render();
-    const go = n => rpc('answer', { p_code: S.code, p_token: sess.token, p_idx: idx, p_choice: i, p_ms: ms }).then(() => { ping(); sync(); }).catch(e => n ? setTimeout(go, 400, n - 1) : toast(e.message));
-    go(4);
+    send(+el.dataset.i, { p_choice: +el.dataset.i });
+  },
+  quiz: () => { location.hash = 'quiz'; },
+  home: () => { full = null; history.pushState(null, '', location.pathname); render(); },
+  pickteam: el => { app.querySelector('[name=name]').value = el.textContent; store.set('name', el.textContent); app.querySelectorAll('.pickteam button').forEach(b => b.classList.toggle('on', b === el)); },
+  admin: () => { if (admin) { admin = false; store.set('admin', null); render(); } else withPin(() => { admin = true; store.set('admin', true); render(); scrollTo({ top: 0 }); }, 'Spielleitung', 'Damit nur du Ergebnisse eintragen kannst. Dein Handy merkt sich die PIN.'); },
+  result: el => {
+    const g = tour.games.find(x => x.id === +el.dataset.g), old = g.winner, t = el.dataset.t, nm = tour.teams.find(x => x.id === t).name;
+    const set = w => attempt(async () => { await rpc('result', { p_pin: pin, p_id: g.id, p_winner: w }); tourPing(); await loadTour(); });
+    set(old === t ? null : t).then(() => toast(old === t ? 'Ergebnis gelöscht' : `Sieg für ${nm} (${g.station})`, 'Rückgängig', () => set(old)));
+  },
+  extra: el => attempt(async () => { await rpc('extra', { p_pin: pin, p_team: el.dataset.id, p_extra: +el.dataset.v }); tourPing(); await loadTour(); }),
+  team: el => {
+    const t = tour.teams.find(x => x.id === el.dataset.id);
+    showSheet(`<form class="pinbox"><h2>Team ändern</h2><label class="field">Teamname<input name="n" maxlength="32" autocomplete="off" value="${esc(t.name)}"></label><label class="field">Mitglieder<input name="m" maxlength="120" autocomplete="off" value="${esc(t.members)}"></label><button class="btn">Speichern</button><button type="button" class="link" data-m="close">Abbrechen</button></form>`);
+    sheet.querySelector('form').onsubmit = e => { e.preventDefault(); attempt(async () => { await rpc('team', { p_pin: pin, p_team: t.id, p_name: e.target.n.value, p_members: e.target.m.value }); closeSheet(); tourPing(); await loadTour(); toast('Team gespeichert'); }); };
   },
   ready: el => attempt(() => act('ready', { p_code: S.code, p_token: sess.token, p_idx: S.idx }), el),
   pause: el => attempt(() => act('pause', pauseArgs(true)), el),
@@ -278,6 +380,7 @@ const pauseArgs = p => ({ p_code: S.code, p_paused: p, p_token: sess.token, p_pi
 app.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el || el.disabled) return; e.preventDefault(); A[el.dataset.act](el); });
 app.addEventListener('submit', e => {
   e.preventDefault(); const f = e.target.dataset.form;
+  if (f === 'guess') { const v = parseNum($('#guess').value); if (v == null) { toast('Tippt eine Zahl ein.'); $('#guess').focus(); } else sendGuess(v); return; }
   if (f === 'rename') { const n = e.target.nn.value.trim(); renaming = false; if (n) { store.set('name', n); attempt(() => act('rename', { p_code: S.code, p_token: sess.token, p_name: n })); } render(true); }
   else A[val('code') ? 'join' : f](null);
 });
@@ -291,9 +394,9 @@ addEventListener('keydown', e => {
 
 /* ---------- Fragen verwalten ---------- */
 const live = () => S && ['question', 'reveal'].includes(S.phase);
-async function withPin(fn) {
+async function withPin(fn, title = 'Fragen verwalten', why = 'Hier stehen auch die Lösungen, deshalb die PIN der Spielleitung.') {
   if (pin) { try { await loadPool(); return fn(); } catch (e) { if (!/PIN/.test(e.message)) return toast(e.message); pin = null; store.set('pin', null); } }
-  showSheet(`<form class="pinbox" data-form="pin"><h2>Fragen verwalten</h2><p>Hier stehen auch die Lösungen, deshalb die PIN der Spielleitung.</p><label class="field">PIN<input name="pin" inputmode="numeric" autocomplete="off" maxlength="8"></label><button class="btn">Öffnen</button><button type="button" class="link" data-m="close">Abbrechen</button></form>`);
+  showSheet(`<form class="pinbox" data-form="pin"><h2>${title}</h2><p>${why}</p><label class="field">PIN<input name="pin" inputmode="numeric" autocomplete="off" maxlength="8"></label><button class="btn">Öffnen</button><button type="button" class="link" data-m="close">Abbrechen</button></form>`);
   sheet.querySelector('input').focus();
   sheet.querySelector('form').onsubmit = e => { e.preventDefault(); attempt(async () => { pin = e.target.pin.value.trim(); try { await loadPool(); } catch (x) { pin = null; throw x; } store.set('pin', pin); toastEl.classList.remove('on'); closeSheet(); fn(); }, e.target.querySelector('.btn')); };
 }
@@ -324,24 +427,36 @@ function drawManager() {
 }
 function drawList() {
   const n = mgr.q.trim().toLowerCase();
-  const L = pool.filter(q => (mgr.cat === '#weg' ? !q.active : q.active && (!mgr.cat || q.category === mgr.cat)) && (!n || (q.question + ' ' + q.answers.join(' ')).toLowerCase().includes(n)));
+  const L = pool.filter(q => (mgr.cat === '#weg' ? !q.active : q.active && (!mgr.cat || q.category === mgr.cat)) && (!n || (q.question + ' ' + (q.answers || []).join(' ')).toLowerCase().includes(n)));
   sheet.querySelector('#cnt').textContent = pool.filter(q => q.active).length;
-  sheet.querySelector('#list').innerHTML = L.map(q => `<li><p lang="de">${esc(q.question)}</p><div class="opts">${q.answers.map((a, i) => i === q.correct ? `<b>${esc(a)}</b>` : `<span>${esc(a)}</span>`).join('')}</div><div class="meta">${esc(q.category)}${q.played ? ', schon gespielt' : ''}</div>
+  sheet.querySelector('#list').innerHTML = L.map(q => `<li><p lang="de">${esc(q.question)}</p><div class="opts">${q.kind === 'num' ? `<b>${esc(fmtNum(q.num, q.unit))}</b><span>${esc(q.info)}</span>` : q.answers.map((a, i) => i === q.correct ? `<b>${esc(a)}</b>` : `<span>${esc(a)}</span>`).join('')}</div><div class="meta">${q.pinned ? 'Immer die erste Frage, ' : ''}${esc(q.category)}${q.played ? ', schon gespielt' : ''}</div>
     <div class="row">${q.active ? `<button class="link" data-m="edit" data-id="${q.id}">Bearbeiten</button><button class="link" data-m="del" data-id="${q.id}">Löschen</button>` : `<button class="link" data-m="undo" data-id="${q.id}">Wiederherstellen</button>`}</div></li>`).join('') || `<li><p>${mgr.cat === '#weg' ? 'Noch nichts gelöscht.' : 'Keine Frage gefunden. Ändert die Suche oder fügt eine neue hinzu.'}</p></li>`;
 }
 function drawForm(q) {
   const cats = [...new Set(pool.map(x => x.category))], more = live() && S.idx + 1 < S.total;
-  sheet.querySelector('#formslot').innerHTML = `<form class="form"><label class="field">Frage<textarea name="q" rows="2" maxlength="240">${esc(q?.question)}</textarea></label>
-    <fieldset style="border:0;padding:0;display:grid;gap:8px"><legend style="font-weight:700;padding-bottom:6px">Antworten, links die richtige markieren</legend>${[0, 1, 2, 3].map(i => `<div class="ans"><input type="radio" name="ok" value="${i}" aria-label="Antwort ${'ABCD'[i]} ist richtig" ${q?.correct === i ? 'checked' : ''}><input type="text" name="a${i}" maxlength="80" placeholder="Antwort ${'ABCD'[i]}" aria-label="Antwort ${'ABCD'[i]}" value="${esc(q?.answers[i])}"></div>`).join('')}</fieldset>
+  let kind = q?.kind || 'mc';
+  const mc = () => `<fieldset style="border:0;padding:0;display:grid;gap:8px"><legend style="font-weight:700;padding-bottom:6px">Antworten, links die richtige markieren</legend>${[0, 1, 2, 3].map(i => `<div class="ans"><input type="radio" name="ok" value="${i}" aria-label="Antwort ${'ABCD'[i]} ist richtig" ${q?.correct === i ? 'checked' : ''}><input type="text" name="a${i}" maxlength="80" placeholder="Antwort ${'ABCD'[i]}" aria-label="Antwort ${'ABCD'[i]}" value="${esc(q?.answers?.[i])}"></div>`).join('')}</fieldset>`;
+  const nu = () => `<div class="two"><label class="field">Richtige Zahl<input name="num" inputmode="decimal" autocomplete="off" value="${q?.num != null ? esc(fmtNum(q.num)) : ''}"></label><label class="field">Einheit<input name="unit" maxlength="20" autocomplete="off" placeholder="kg, cm, Jahre" value="${esc(q?.unit)}"></label></div><label class="field">Zusatzinfo für die Auflösung (muss nicht sein)<input name="info" maxlength="200" autocomplete="off" value="${esc(q?.info)}"></label>`;
+  sheet.querySelector('#formslot').innerHTML = `<form class="form"><div class="seg" role="radiogroup" aria-label="Art der Frage"><label><input type="radio" name="kind" value="mc" ${kind === 'mc' ? 'checked' : ''}><span>Vier Antworten</span></label><label><input type="radio" name="kind" value="num" ${kind === 'num' ? 'checked' : ''}><span>Schätzfrage</span></label></div>
+    <label class="field">Frage<textarea name="q" rows="2" maxlength="240">${esc(q?.question)}</textarea></label><div id="kindslot" class="form" style="padding:0"></div>
     <label class="field">Kategorie<input name="cat" list="cats" maxlength="60" value="${esc(q?.category || (mgr.cat[0] !== '#' && mgr.cat) || 'Eigene Fragen')}"><datalist id="cats">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
     ${!q && more ? '<label class="check"><input type="checkbox" name="now" checked> Noch in diesem Match drannehmen</label>' : ''}
     <div class="foot" style="justify-content:start"><button class="btn small">${q ? 'Änderung speichern' : 'Frage speichern'}</button><button type="button" class="link" data-m="cancel">Abbrechen</button></div></form>`;
-  const f = sheet.querySelector('.form'); sheet.scrollTop = 0; f.q.focus();
+  const f = sheet.querySelector('.form'), slot = f.querySelector('#kindslot'), drawKind = () => { slot.innerHTML = kind === 'num' ? nu() : mc(); };
+  drawKind(); f.querySelectorAll('[name=kind]').forEach(r => r.onchange = () => { kind = r.value; drawKind(); });
+  sheet.scrollTop = 0; f.q.focus();
   f.onsubmit = e => {
     e.preventDefault();
     attempt(async () => {
-      const ok = f.ok.value; if (ok === '') throw new Error('Markiert die richtige Antwort.');
-      await rpc('question_save', { p_pin: pin, p_category: f.cat.value, p_question: f.q.value, p_answers: [0, 1, 2, 3].map(i => f['a' + i].value), p_correct: +ok, p_id: q?.id ?? null, p_code: f.now?.checked ? S.code : null });
+      const args = { p_pin: pin, p_category: f.cat.value, p_question: f.q.value, p_id: q?.id ?? null, p_code: f.now?.checked ? S.code : null, p_kind: kind };
+      if (kind === 'num') {
+        args.p_num = parseNum(f.num.value); args.p_unit = f.unit.value; args.p_info = f.info.value;
+        if (args.p_num == null) throw new Error('Die richtige Zahl fehlt.');
+      } else {
+        const ok = f.ok.value; if (ok === '') throw new Error('Markiert die richtige Antwort.');
+        args.p_correct = +ok; args.p_answers = [0, 1, 2, 3].map(i => f['a' + i].value);
+      }
+      await rpc('question_save', args);
       await loadPool(); sheet.querySelector('#formslot').innerHTML = ''; drawList(); toast(q ? 'Änderung gespeichert' : f.now?.checked ? 'Frage gespeichert, sie kommt noch in diesem Match' : 'Frage gespeichert'); ping();
     }, f.querySelector('.btn'));
   };
@@ -361,5 +476,5 @@ const restore = id => attempt(async () => { await rpc('question_restore', { p_pi
 /* ---------- Los ---------- */
 const urlCode = new URLSearchParams(location.search).get('c');
 if (sess && urlCode && urlCode !== sess.code) { sess = null; store.set('session', null); }
-render(); if (sess) connect();
+render(); if (sess) connect(); else if (location.hash === '#leitung' && !admin) A.admin();
 })();
