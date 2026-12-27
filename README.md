@@ -17,6 +17,9 @@ Richtig: 1.000 Punkte bei sofortiger Antwort, linear fallend auf 500 nach 40 Sek
 
 Turnier: Sieg 2, Niederlage 0, dazu 0,5 Extrapunkte pro Shot (höchstens 3 pro Team).
 
+## Ändern
+Nach Änderungen an `app.js` oder `style.css` die Zahl hinter `?v=` in `index.html` erhöhen, damit Handys nicht die alte Datei aus dem Speicher nehmen.
+
 ## Neu aufsetzen
 1. Die drei Dateien in `supabase/` der Reihe nach im SQL-Editor ausführen.
 2. PIN setzen: `insert into quiz.settings values ('pin', '…');`

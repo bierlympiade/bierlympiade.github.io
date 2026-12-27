@@ -177,14 +177,14 @@ function standings() {
 function home() {
   const head = `<div class="foamhead"><h1>Bierlympiade.iO</h1><p>Teams, Spielplan und Tabelle</p></div><div class="foamedge"></div>`;
   const play = `<div class="cta"><button class="btn main" data-act="quiz">Quiz spielen</button></div>`;
-  const foot = `<div class="foot"><button class="link" data-act="admin">${admin ? 'Spielleitung beenden' : 'Spielleitung'}</button><button class="link" data-act="manage">Fragen verwalten</button></div>`;
+  const foot = `<div class="foot"><button class="link" data-act="admin">${admin ? 'Spielleitung beenden' : 'Spielleitung'}</button><button class="link" data-act="teams">Teams bearbeiten</button><button class="link" data-act="manage">Fragen verwalten</button></div>`;
   if (!tour) return head + play + `<p class="hint">Lade den Spielplan …</p>` + foot;
   if (!tour.teams.length) return head + play + foot;
   const T = standings(), name = Object.fromEntries(tour.teams.map(t => [t.id, t.name])), played = tour.games.some(g => g.winner);
   const next = tour.games.find(g => !g.winner)?.round;
   const row = t => `<li><span class="place">${played || t.pts ? t.place + '.' : '–'}</span><div class="who"><b lang="de">${esc(t.name)}</b><small>${esc(t.members)}</small>
       <span class="form" aria-label="${t.wins} Siege">${t.form.map((f, i) => `<i class="${f === 'S' ? 's' : f === 'N' ? 'n' : ''}" title="Runde ${i + 1}">${f || i + 1}</i>`).join('')}</span></div>
-      <span class="total"><b>${de(t.pts)}</b>${t.shots ? `<small>davon ${de(t.shots / 2)} für ${t.shots} ${t.shots === 1 ? 'Shot' : 'Shots'}</small>` : ''}</span>${admin ? `<span class="step">Shots <button data-act="shots" data-id="${t.id}" data-v="${t.shots - 1}" ${t.shots <= 0 ? 'disabled' : ''} aria-label="Ein Shot weniger">−</button><b>${t.shots}</b><button data-act="shots" data-id="${t.id}" data-v="${t.shots + 1}" ${t.shots >= 6 ? 'disabled' : ''} aria-label="Ein Shot mehr">+</button> <button class="link" data-act="team" data-id="${t.id}">Ändern</button></span>` : ''}</li>`;
+      <span class="total"><b>${de(t.pts)}</b>${t.shots ? `<small>davon ${de(t.shots / 2)} für ${t.shots} ${t.shots === 1 ? 'Shot' : 'Shots'}</small>` : ''}</span>${admin ? `<span class="step">Shots <button data-act="shots" data-id="${t.id}" data-v="${t.shots - 1}" ${t.shots <= 0 ? 'disabled' : ''} aria-label="Ein Shot weniger">−</button><b>${t.shots}</b><button data-act="shots" data-id="${t.id}" data-v="${t.shots + 1}" ${t.shots >= 6 ? 'disabled' : ''} aria-label="Ein Shot mehr">+</button> <button class="link" data-act="teams" data-id="${t.id}">Team ändern</button></span>` : ''}</li>`;
   const side = (g, k) => { const id = g[k], c = !g.winner ? '' : g.winner === id ? 'won' : 'lost', inner = `<span lang="de">${esc(name[id])}</span>${c === 'won' ? '<em>Sieg</em>' : ''}`;
     return admin ? `<button class="side ${c}" data-act="result" data-g="${g.id}" data-t="${id}" aria-pressed="${c === 'won'}">${inner}</button>` : `<div class="side ${c}">${inner}</div>`; };
   const rounds = [...new Set(tour.games.map(g => g.round))].map(r => { const G = tour.games.filter(g => g.round === r);
@@ -366,11 +366,7 @@ const A = {
     set(old === t ? null : t).then(() => toast(old === t ? 'Ergebnis gelöscht' : `Sieg für ${nm} (${g.station})`, 'Rückgängig', () => set(old)));
   },
   shots: el => attempt(async () => { await rpc('shots', { p_pin: pin, p_team: el.dataset.id, p_shots: +el.dataset.v }); tourPing(); await loadTour(); }),
-  team: el => {
-    const t = tour.teams.find(x => x.id === el.dataset.id);
-    showSheet(`<form class="pinbox"><h2>Team ändern</h2><label class="field">Teamname<input name="n" maxlength="32" autocomplete="off" value="${esc(t.name)}"></label><label class="field">Mitglieder<input name="m" maxlength="120" autocomplete="off" value="${esc(t.members)}"></label><button class="btn">Speichern</button><button type="button" class="link" data-m="close">Abbrechen</button></form>`);
-    sheet.querySelector('form').onsubmit = e => { e.preventDefault(); attempt(async () => { await rpc('team', { p_pin: pin, p_team: t.id, p_name: e.target.n.value, p_members: e.target.m.value }); closeSheet(); tourPing(); await loadTour(); toast('Team gespeichert'); }); };
-  },
+  teams: el => withPin(() => openTeams(el.dataset.id), 'Teams bearbeiten', 'Damit nur du Teams ändern kannst. Dein Handy merkt sich die PIN.'),
   ready: el => attempt(() => act('ready', { p_code: S.code, p_token: sess.token, p_idx: S.idx }), el),
   pause: el => attempt(() => act('pause', pauseArgs(true)), el),
   resume: el => attempt(() => act('pause', pauseArgs(false)), el),
@@ -393,6 +389,46 @@ addEventListener('keydown', e => {
   const i = '1234'.indexOf(e.key) >= 0 ? '1234'.indexOf(e.key) : 'abcd'.indexOf(e.key.toLowerCase());
   if (i >= 0 && e.key.length === 1) app.querySelector(`.tile[data-i="${i}"]:not(:disabled)`)?.click();
 });
+
+/* ---------- Teams bearbeiten ---------- */
+const people = s => String(s || '').split(',').map(x => x.trim().replace(/\s+/g, ' ')).filter(Boolean);
+const memRow = (n = '') => `<div class="mrow"><input class="m" maxlength="30" autocomplete="off" autocapitalize="words" enterkeyhint="next" placeholder="Name" aria-label="Mitglied" value="${esc(n)}"><button type="button" data-m="mdel" aria-label="${n ? esc(n) + ' entfernen' : 'Zeile entfernen'}">×</button></div>`;
+const teamForm = () => [...sheet.querySelectorAll('.tcard')].map(c => ({ id: c.dataset.id, name: c.querySelector('.tn').value.trim().replace(/\s+/g, ' '), members: people([...c.querySelectorAll('.m')].map(i => i.value).join(',')).join(', ') }));
+let teamsWere = {};
+const teamsChanged = () => teamForm().filter(t => teamsWere[t.id] !== t.name + '|' + t.members);
+const teamsDirty = () => { const n = teamsChanged().length, b = sheet.querySelector('.savebar .btn'); b.disabled = !n; b.textContent = n ? 'Speichern' : 'Noch nichts geändert'; };
+function openTeams(id) {
+  if (!tour) return;
+  teamsWere = Object.fromEntries(tour.teams.map(t => [t.id, t.name + '|' + people(t.members).join(', ')]));
+  showSheet(`<form class="sheet teams"><header><h2>Teams</h2><button type="button" class="btn small" data-m="tclose">Schließen</button></header>
+    <p class="note">Neue Namen sehen alle sofort in Tabelle, Spielplan und Quiz. Ergebnisse und Shots bleiben, wie sie sind.</p>
+    <div class="tgrid">${tour.teams.map(t => `<section class="tcard" data-id="${t.id}"><label class="field">Teamname<input class="tn" maxlength="32" autocomplete="off" enterkeyhint="next" value="${esc(t.name)}"></label>
+      <p class="mh">Mitglieder</p><div class="mlist">${people(t.members).map(memRow).join('')}</div><button type="button" class="link" data-m="madd">Person hinzufügen</button></section>`).join('')}</div>
+    <div class="savebar"><button class="btn">Speichern</button></div></form>`);
+  const f = sheet.querySelector('form'); teamsDirty();
+  f.oninput = teamsDirty;
+  f.onkeydown = e => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+    e.preventDefault();
+    const c = e.target.closest('.tcard'), all = [...c.querySelectorAll('input')], n = all[all.indexOf(e.target) + 1];
+    if (n) n.focus(); else if (e.target.value.trim()) addMember(c);
+  };
+  f.onsubmit = e => { e.preventDefault(); saveTeams(f.querySelector('.savebar .btn')); };
+  if (id) sheet.querySelector(`.tcard[data-id="${id}"]`)?.scrollIntoView();
+}
+function addMember(c) { c.querySelector('.mlist').insertAdjacentHTML('beforeend', memRow()); c.querySelector('.mrow:last-child input').focus(); }
+const saveTeams = btn => attempt(async () => {
+  const all = teamForm(), seen = {};
+  for (const t of all) {
+    if (!t.name) throw new Error('Ein Team hat keinen Namen.');
+    if (seen[t.name.toLowerCase()]) throw new Error(`„${t.name}“ gibt es doppelt.`);
+    if (t.members.length > 120) throw new Error(`Bei „${t.name}“ sind es zu viele Namen. Kürzt ein paar ab.`);
+    seen[t.name.toLowerCase()] = 1;
+  }
+  const L = teamsChanged();
+  for (const t of L) { await rpc('team', { p_pin: pin, p_team: t.id, p_name: t.name, p_members: t.members }); teamsWere[t.id] = t.name + '|' + t.members; }
+  closeSheet(); tourPing(); await loadTour(); toast(L.length === 1 ? 'Team gespeichert' : `${L.length} Teams gespeichert`);
+}, btn);
 
 /* ---------- Fragen verwalten ---------- */
 const live = () => S && ['question', 'reveal'].includes(S.phase);
@@ -470,6 +506,8 @@ sheet.addEventListener('click', e => {
     close: closeSheet, new: () => drawForm(null), edit: () => drawForm(q), cancel: () => { sheet.querySelector('#formslot').innerHTML = ''; },
     del: () => attempt(async () => { await rpc('question_delete', { p_pin: pin, p_id: id }); q.active = false; drawList(); ping(); toast('Frage gelöscht', 'Rückgängig', () => restore(id)); }, el),
     undo: () => restore(id),
+    madd: () => addMember(el.closest('.tcard')), mdel: () => { el.closest('.mrow').remove(); teamsDirty(); },
+    tclose: () => teamsChanged().length ? toast('Du hast noch nicht gespeichert.', 'Verwerfen', closeSheet) : closeSheet(),
     reset: () => attempt(async () => { await rpc('reset_played', { p_pin: pin }); await loadPool(); drawList(); toast('Alle Fragen gelten wieder als ungespielt'); }, el)
   })[el.dataset.m]();
 });

@@ -233,3 +233,16 @@ button.side { border-color: var(--malz); min-height: 56px; background: #fff; } b
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .seg { display: grid; grid-template-columns: 1fr 1fr; border: 2px solid var(--malz); border-radius: 10px; overflow: hidden; } .seg input { position: absolute; opacity: 0; } .seg span { display: grid; place-items: center; min-height: 48px; font-weight: 800; } .seg input:checked + span { background: var(--malz); color: var(--schaum); } .seg input:focus-visible + span { outline: 4px solid var(--pils-tief); outline-offset: -4px; }
 @media (max-width: 899px) { .isadmin .panel:first-child { order: 2; } }
+
+/* Teams bearbeiten */
+.teams { padding-bottom: 0; }
+.tgrid { display: grid; gap: 16px; padding: 16px 0 20px; } @media (min-width: 720px) { .tgrid { grid-template-columns: 1fr 1fr; align-items: start; } }
+.tcard { border: 2px solid var(--malz); border-radius: var(--r); padding: 14px; background: #fff; scroll-margin-top: 12px; }
+.tcard .field input { min-height: 52px; font-size: 20px; font-weight: 800; background: var(--schaum); border-width: 2px; }
+.mh { font-weight: 700; padding: 14px 0 6px; }
+.mlist { display: grid; gap: 8px; }
+.mrow { display: grid; grid-template-columns: 1fr 46px; gap: 8px; }
+.mrow input { width: 100%; min-width: 0; min-height: 46px; padding: 8px 12px; border: 2px solid #cdbf98; border-radius: 10px; background: var(--schaum); font-size: 18px; font-weight: 600; } .mrow input:focus { border-color: var(--malz); }
+.mrow button { min-height: 46px; border-radius: 10px; background: #f1e8cc; font-size: 26px; font-weight: 700; line-height: 1; }
+.savebar { position: sticky; bottom: 0; margin: 0 -16px; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); background: var(--schaum); border-top: 2px solid var(--malz); } .savebar .btn { width: 100%; }
+body:has(.savebar) #toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
