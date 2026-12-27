@@ -163,11 +163,13 @@ function watchTour() {
   if (!tourOn) { tourOn = true; loadTour(); }
 }
 const tourPing = () => { try { tourChan.send({ type: 'broadcast', event: 'x', payload: {} }); } catch { } };
+const de = n => n.toLocaleString('de-DE');
 function standings() {
   const T = tour.teams.map(t => {
     const g = tour.games.filter(x => x.a === t.id || x.b === t.id).sort((a, b) => a.round - b.round);
     const wins = g.filter(x => x.winner === t.id).length;
-    return { ...t, form: g.map(x => !x.winner ? '' : x.winner === t.id ? 'S' : 'N'), wins, pts: wins * 2 + t.extra };
+    const shots = t.shots || 0;
+    return { ...t, shots, form: g.map(x => !x.winner ? '' : x.winner === t.id ? 'S' : 'N'), wins, pts: wins * 2 + shots / 2 };
   }).sort((a, b) => b.pts - a.pts || b.wins - a.wins || a.id.localeCompare(b.id));
   T.forEach((t, i) => { t.place = i && T[i - 1].pts === t.pts ? T[i - 1].place : i + 1; });
   return T;
@@ -182,19 +184,19 @@ function home() {
   const next = tour.games.find(g => !g.winner)?.round;
   const row = t => `<li><span class="place">${played || t.pts ? t.place + '.' : '–'}</span><div class="who"><b lang="de">${esc(t.name)}</b><small>${esc(t.members)}</small>
       <span class="form" aria-label="${t.wins} Siege">${t.form.map((f, i) => `<i class="${f === 'S' ? 's' : f === 'N' ? 'n' : ''}" title="Runde ${i + 1}">${f || i + 1}</i>`).join('')}</span></div>
-      <span class="total"><b>${t.pts}</b>${t.extra ? `<small>davon ${t.extra} Trichtern</small>` : ''}</span>${admin ? `<span class="step">Trichtern <button data-act="extra" data-id="${t.id}" data-v="${t.extra - 1}" ${t.extra <= 0 ? 'disabled' : ''} aria-label="Ein Trichterpunkt weniger">−</button><b>${t.extra}</b><button data-act="extra" data-id="${t.id}" data-v="${t.extra + 1}" ${t.extra >= 3 ? 'disabled' : ''} aria-label="Ein Trichterpunkt mehr">+</button> <button class="link" data-act="team" data-id="${t.id}">Ändern</button></span>` : ''}</li>`;
+      <span class="total"><b>${de(t.pts)}</b>${t.shots ? `<small>davon ${de(t.shots / 2)} für ${t.shots} ${t.shots === 1 ? 'Shot' : 'Shots'}</small>` : ''}</span>${admin ? `<span class="step">Shots <button data-act="shots" data-id="${t.id}" data-v="${t.shots - 1}" ${t.shots <= 0 ? 'disabled' : ''} aria-label="Ein Shot weniger">−</button><b>${t.shots}</b><button data-act="shots" data-id="${t.id}" data-v="${t.shots + 1}" ${t.shots >= 6 ? 'disabled' : ''} aria-label="Ein Shot mehr">+</button> <button class="link" data-act="team" data-id="${t.id}">Ändern</button></span>` : ''}</li>`;
   const side = (g, k) => { const id = g[k], c = !g.winner ? '' : g.winner === id ? 'won' : 'lost', inner = `<span lang="de">${esc(name[id])}</span>${c === 'won' ? '<em>Sieg</em>' : ''}`;
     return admin ? `<button class="side ${c}" data-act="result" data-g="${g.id}" data-t="${id}" aria-pressed="${c === 'won'}">${inner}</button>` : `<div class="side ${c}">${inner}</div>`; };
   const rounds = [...new Set(tour.games.map(g => g.round))].map(r => { const G = tour.games.filter(g => g.round === r);
     return `<section class="round"><h3>${r}. Runde <span>${esc(G[0].at)} Uhr</span>${r === next ? '<mark>Als Nächstes</mark>' : ''}</h3>${G.map(g => `<div class="duel"><p>${esc(g.station)}</p>${side(g, 'a')}<span class="vs">gegen</span>${side(g, 'b')}</div>`).join('')}</section>`; }).join('');
   return `${head}${play}${admin ? '<p class="adminbar">Spielleitung ist an. Tippt im Spielplan auf das Siegerteam, noch einmal tippen löscht den Eintrag.</p>' : ''}
-    <div class="tour ${admin ? 'isadmin' : ''}"><section class="panel"><h2>Teams und Tabelle</h2><ol class="table">${T.map(row).join('')}</ol><p class="rule">Sieg 2 Punkte, Niederlage 0, Trichtern bis zu 3 Extrapunkte. Bei Gleichstand teilen sich Teams den Platz.</p></section>
+    <div class="tour ${admin ? 'isadmin' : ''}"><section class="panel"><h2>Teams und Tabelle</h2><ol class="table">${T.map(row).join('')}</ol><p class="rule">Sieg 2 Punkte, Niederlage 0, jeder Shot 0,5 Extrapunkte (höchstens 3 pro Team). Bei Gleichstand teilen sich Teams den Platz.</p></section>
     <section class="panel"><h2>Spielplan</h2>${rounds}</section></div>${foot}`;
 }
 
 function quiz() {
   const c = new URLSearchParams(location.search).get('c') || '';
-  return `<div class="foamhead small"><h1>Quiz</h1><p>20 Fragen, 20 Sekunden, zwei Teams</p></div><div class="foamedge"></div>
+  return `<div class="foamhead small"><h1>Quiz</h1><p>20 Fragen, 40 Sekunden, zwei Teams</p></div><div class="foamedge"></div>
   <form class="start" data-form="${c ? 'join' : 'create'}">
     ${tour?.teams.length ? `<div class="pickteam"><b>Wer seid ihr?</b><div>${tour.teams.map(t => `<button type="button" class="${store.get('name') === t.name ? 'on' : ''}" data-act="pickteam">${esc(t.name)}</button>`).join('')}</div></div>` : ''}
     <label class="field">Teamname<input name="name" maxlength="32" autocomplete="off" placeholder="z. B. Hopfen und Malz" value="${esc(store.get('name') || '')}"></label>
@@ -306,7 +308,7 @@ function frame() {
       if (el && el.textContent !== String(v)) { el.textContent = v; if (v <= 3) beep(440, .1); }
     } else {
       if (!document.body.classList.contains('ask')) { render(); beep(880, .25); }
-      root.style.setProperty('--level', Math.max(0, Math.min(1, left / 20000)));
+      root.style.setProperty('--level', Math.max(0, Math.min(1, left / (S.q_end - S.q_start))));
       const v = Math.max(0, Math.ceil(left / 1000)), el = $('#clock');
       if (el && el.textContent !== String(v)) {
         el.textContent = v; el.parentNode.classList.toggle('late', v <= 5 && v > 0);
@@ -363,7 +365,7 @@ const A = {
     const set = w => attempt(async () => { await rpc('result', { p_pin: pin, p_id: g.id, p_winner: w }); tourPing(); await loadTour(); });
     set(old === t ? null : t).then(() => toast(old === t ? 'Ergebnis gelöscht' : `Sieg für ${nm} (${g.station})`, 'Rückgängig', () => set(old)));
   },
-  extra: el => attempt(async () => { await rpc('extra', { p_pin: pin, p_team: el.dataset.id, p_extra: +el.dataset.v }); tourPing(); await loadTour(); }),
+  shots: el => attempt(async () => { await rpc('shots', { p_pin: pin, p_team: el.dataset.id, p_shots: +el.dataset.v }); tourPing(); await loadTour(); }),
   team: el => {
     const t = tour.teams.find(x => x.id === el.dataset.id);
     showSheet(`<form class="pinbox"><h2>Team ändern</h2><label class="field">Teamname<input name="n" maxlength="32" autocomplete="off" value="${esc(t.name)}"></label><label class="field">Mitglieder<input name="m" maxlength="120" autocomplete="off" value="${esc(t.members)}"></label><button class="btn">Speichern</button><button type="button" class="link" data-m="close">Abbrechen</button></form>`);
