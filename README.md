@@ -1,5 +1,7 @@
 # Bierlympiade.iO
 
+Live: https://bierlympiade.github.io (Kopie dieses Repos in der Organisation `bierlympiade`, aktualisiert über „Sync fork“). Die alte Adresse leitet dorthin weiter.
+
 Startseite mit Teams, Spielplan und Live-Tabelle, dazu das Quiz.
 
 Zwei Teams treten auf zwei Geräten gleichzeitig gegeneinander an: 20 Fragen, je 20 Sekunden, Punkte für Richtigkeit und Tempo.
