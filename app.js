@@ -206,7 +206,7 @@ function final() {
 function countUp() {
   const t0 = performance.now(), els = [...document.querySelectorAll('.pts')], fills = [...document.querySelectorAll('.fill')];
   const step = t => {
-    const k = Math.min(1, (t - t0) / 2200), e = 1 - (1 - k) ** 3;
+    const k = Math.max(0, Math.min(1, (t - t0) / 2200)), e = 1 - (1 - k) ** 3;
     els.forEach(el => el.textContent = nf.format(Math.round(el.dataset.to * e)));
     fills.forEach(f => f.style.transform = `translateY(${(230 - f.dataset.y) * (1 - e)}px)`);
     if (k < 1 && els[0]?.isConnected) requestAnimationFrame(step);
