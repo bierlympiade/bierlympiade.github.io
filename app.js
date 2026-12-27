@@ -173,7 +173,7 @@ function standings() {
   return T;
 }
 function home() {
-  const head = `<div class="foamhead"><h1>Bierlympiade</h1><p>Teams, Spielplan und Tabelle</p></div><div class="foamedge"></div>`;
+  const head = `<div class="foamhead"><h1>Bierlympiade.iO</h1><p>Teams, Spielplan und Tabelle</p></div><div class="foamedge"></div>`;
   const play = `<div class="cta"><button class="btn main" data-act="quiz">Quiz spielen</button></div>`;
   const foot = `<div class="foot"><button class="link" data-act="admin">${admin ? 'Spielleitung beenden' : 'Spielleitung'}</button><button class="link" data-act="manage">Fragen verwalten</button></div>`;
   if (!tour) return head + play + `<p class="hint">Lade den Spielplan …</p>` + foot;

@@ -1,4 +1,4 @@
-# Bierlympiade
+# Bierlympiade.iO
 
 Startseite mit Teams, Spielplan und Live-Tabelle, dazu das Quiz.
 

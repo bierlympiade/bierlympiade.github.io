@@ -47,7 +47,7 @@ input::placeholder { color: #8a7a6b; font-weight: 500; }
 
 /* Start */
 .foamhead { margin: calc(-1 * max(14px, env(safe-area-inset-top))) -16px 0; padding: 40px 20px 14px; background: var(--schaum); text-align: center; }
-.foamhead h1 { font-size: clamp(46px, 16.4vw, 150px); }
+.foamhead h1 { font-size: clamp(38px, 13.6vw, 150px); white-space: nowrap; }
 .foamhead p { font-size: 21px; margin-top: 8px; }
 .foamedge { height: 62px; margin: 0 -16px; background: var(--drip) repeat-x 50% 0 / 180px 62px; }
 .start { width: 100%; max-width: 460px; margin: 10px auto auto; display: grid; gap: 14px; }
