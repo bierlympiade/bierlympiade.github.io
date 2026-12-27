@@ -282,7 +282,9 @@ app.addEventListener('submit', e => {
   else A[val('code') ? 'join' : f](null);
 });
 addEventListener('keydown', e => {
-  if (!sheet.hidden || stage() !== 'ask' || e.repeat || e.metaKey || e.ctrlKey) return;
+  if (!sheet.hidden || e.repeat || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'Enter' && stage() === 'reveal' && document.activeElement === document.body) { app.querySelector('[data-act=ready]:not(:disabled)')?.click(); return; }
+  if (stage() !== 'ask') return;
   const i = '1234'.indexOf(e.key) >= 0 ? '1234'.indexOf(e.key) : 'abcd'.indexOf(e.key.toLowerCase());
   if (i >= 0 && e.key.length === 1) app.querySelector(`.tile[data-i="${i}"]:not(:disabled)`)?.click();
 });
