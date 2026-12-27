@@ -253,7 +253,7 @@ function nextBar(me, opp) {
   const last = S.idx + 1 >= S.total;
   return `<div class="next">${S.paused ? `<span class="paused">Pause</span>${S.me || pin ? '<button class="btn main" data-act="resume">Weiterspielen</button>' : ''}`
       : `${S.me ? `<button class="btn main" data-act="ready" ${me.ready ? 'disabled' : ''}>${me.ready ? 'Warte auf ' + esc(opp.name) : last ? 'Zum Endstand' : 'Nächste Frage'} <span id="auto"></span></button><button class="btn light small" data-act="pause">Pause</button>` : '<b>Weiter in <span id="auto"></span></b>'}`}
-      <button class="btn light small" data-act="manage">Fragen</button><button class="btn light small" data-act="strike">Frage streichen</button></div>`;
+      <button class="btn light small" data-act="manage">Fragen</button><button class="btn light small" data-act="strike">Frage streichen</button><button class="link" data-act="leave">Verlassen</button></div>`;
 }
 
 function final() {
